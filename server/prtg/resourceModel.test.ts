@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  memoryCandidateWins,
   normalizeServerResources,
   parseBytes,
   parsePercent,
+  physicalMemoryReading,
   redactSecrets,
   responseHasSecrets,
   sensorCategory,
@@ -207,6 +209,99 @@ test("SR22 byte-eenheid blijft in bytes en snelheid blijft een rate", () => {
   assert.equal(details?.network[0]?.unit, "kbit/s");
   assert.equal(details?.network[0]?.inbound, 800);
   assert.equal(details?.network[0]?.outbound, null);
+});
+
+test("RAM gebruikt fysiek of actief geheugen en slaat pagefile en virtueel geheugen over", () => {
+  const mixed = normalizeServerResources(
+    "teu-srv-01",
+    null,
+    [
+      sensor({
+        id: "virt",
+        name: "Virtual Memory",
+        type: "SNMP Memory",
+        lastvalue: "91 %",
+        channels: [{ name: "Percent Used", lastvalue: "91 %" }],
+      }),
+      sensor({
+        id: "phys",
+        name: "Physical Memory",
+        type: "SNMP Memory",
+        channels: [
+          { name: "Available Memory %", lastvalue: "25 %" },
+          { name: "Available Memory", lastvalue: "2048 MByte" },
+          { name: "Total Memory", lastvalue: "8192 MByte" },
+        ],
+      }),
+    ],
+    retrievedAt,
+  );
+  assert.equal(mixed?.memory?.sensorName, "Physical Memory");
+  assert.equal(mixed?.memory?.usedPercent, 75);
+  assert.equal(mixed?.memory?.usedBytes, 6144 * 1000 ** 2);
+
+  const committed = normalizeServerResources(
+    "teu-srv-01",
+    null,
+    [
+      sensor({
+        id: "wmi",
+        name: "Memory",
+        type: "WMI Memory",
+        channels: [
+          { name: "Percent Committed Bytes In Use", lastvalue: "88 %" },
+          { name: "Committed Bytes", lastvalue: "12000 MByte" },
+          { name: "Available Memory %", lastvalue: "30 %" },
+          { name: "Available Memory", lastvalue: "4096 MByte" },
+        ],
+      }),
+    ],
+    retrievedAt,
+  );
+  assert.equal(committed?.memory?.usedPercent, 70);
+  assert.equal(committed?.memory?.freeBytes, 4096 * 1000 ** 2);
+  assert.equal(committed?.memory?.usedBytes, null);
+
+  const active = physicalMemoryReading(
+    sensor({
+      id: "vm",
+      name: "Memory",
+      type: "VMware Virtual Machine",
+      channels: [
+        { name: "Memory Swap", lastvalue: "40 %" },
+        { name: "Memory Active", lastvalue: "2048 MB" },
+        { name: "Total", lastvalue: "8192 MB" },
+      ],
+    }),
+  );
+  assert.equal(active.usedPercent, 25);
+  assert.equal(active.virtualOnly, false);
+
+  const pagefileOnly = physicalMemoryReading(
+    sensor({
+      id: "pf",
+      name: "Memory",
+      type: "WMI Memory",
+      channels: [{ name: "Pagefile Usage", lastvalue: "80 %" }],
+    }),
+  );
+  assert.equal(pagefileOnly.usedPercent, null);
+  assert.equal(pagefileOnly.virtualOnly, true);
+
+  assert.equal(
+    memoryCandidateWins(
+      { type: "SNMP Memory", name: "Physical Memory", percent: 40 },
+      { type: "SNMP Memory", name: "Virtual Memory", percent: 95 },
+    ),
+    false,
+  );
+  assert.equal(
+    memoryCandidateWins(
+      { type: "WMI Memory", name: "Memory", percent: 90 },
+      { type: "SNMP Memory", name: "Physical Memory", percent: 40 },
+    ),
+    true,
+  );
 });
 
 test("SR25 antwoorden bevatten geen PRTG-geheim", () => {

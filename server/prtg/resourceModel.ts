@@ -227,6 +227,42 @@ function looksUsed(name: string) {
   return /\b(used|usage|gebruikt)\b|in use/i.test(name);
 }
 
+function looksActive(name: string) {
+  return /\b(active|actief|actieve)\b/i.test(name);
+}
+
+/** Wisselbestand, commit charge en virtueel geheugen zijn geen RAM van de VM. */
+export function isVirtualMemoryLabel(value: string) {
+  return /page\s*file|pagefile|paging file|wisselbestand|\bswap\b|virtual memory|virtueel geheugen|virtuele geheugen|committed|commit charge|vastgelegd|hrstoragevirtual/i.test(
+    value,
+  );
+}
+
+export function isPhysicalMemoryLabel(value: string) {
+  if (isVirtualMemoryLabel(value)) return false;
+  return /physical memory|fysiek|fysieke|physiek|\bram\b|active memory|memory active|actief geheugen|actieve geheugen/i.test(value);
+}
+
+/** 0 = pagefile/virtueel, 1 = gewone geheugensensor, 2 = fysiek of actief geheugen. */
+export function memorySensorRank(type: string, name: string) {
+  const label = `${type} ${name}`;
+  if (isVirtualMemoryLabel(label) && !isPhysicalMemoryLabel(name)) return 0;
+  if (isPhysicalMemoryLabel(name) || isPhysicalMemoryLabel(type)) return 2;
+  return 1;
+}
+
+export function memoryCandidateWins(
+  current: { type: string; name: string; percent: number | null } | null,
+  candidate: { type: string; name: string; percent: number | null },
+) {
+  const next = memorySensorRank(candidate.type, candidate.name);
+  if (next === 0) return false;
+  if (!current) return true;
+  const previous = memorySensorRank(current.type, current.name);
+  if (next !== previous) return next > previous;
+  return (candidate.percent ?? -1) > (current.percent ?? -1);
+}
+
 function looksTotal(name: string) {
   return /\b(total|totaal|gesamt)\b/i.test(name);
 }
@@ -281,6 +317,7 @@ export function normalizeServerResources(
   const serverName = device?.name || rows[0]?.device || serverId;
   let cpu: ServerResourceDetails["cpu"] = null;
   let memory: ServerResourceDetails["memory"] = null;
+  let memoryRank = 0;
   const disks: DiskResource[] = [];
   const network: NetworkResource[] = [];
   let uptime: string | null = null;
@@ -304,8 +341,14 @@ export function normalizeServerResources(
         measuredAt: at,
         sensorName: sensor.name,
       };
-    } else if (category === "memory" && !memory) {
-      memory = memoryFrom(sensor, status, at);
+    } else if (category === "memory") {
+      const rank = memorySensorRank(sensor.type, sensor.name);
+      if (rank === 0) {
+        other.push(line(sensor));
+      } else if (!memory || rank > memoryRank) {
+        memory = memoryFrom(sensor, status, at);
+        memoryRank = rank;
+      }
     } else if (category === "disk") {
       disks.push(diskFrom(sensor, status, at));
     } else if (category === "network") {
@@ -357,27 +400,50 @@ export function normalizeServerResources(
   };
 }
 
+function skipMemoryChannel(name: string) {
+  return isVirtualMemoryLabel(name) || /pressure|page faults?|pages\/sec|pages per/i.test(name);
+}
+
+export function physicalMemoryReading(sensor: ProbeSensor) {
+  const reading = memoryFrom(sensor, "unknown", null);
+  const source = sensor.channels.length > 0 ? sensor.channels : [];
+  const meaningful = source.filter((channel) => parsePercent(channel.lastvalue) !== null || parseBytes(channel.lastvalue) !== null);
+  const virtualOnly = meaningful.length > 0 && meaningful.every((channel) => isVirtualMemoryLabel(channel.name));
+  return { usedPercent: reading?.usedPercent ?? null, virtualOnly };
+}
+
 function memoryFrom(sensor: ProbeSensor, status: ResourceSensorStatus, at: string | null): ServerResourceDetails["memory"] {
   let usedPercent: number | null = null;
   let freePercent: number | null = null;
+  let activePercent: number | null = null;
   let usedBytes: number | null = null;
   let freeBytes: number | null = null;
   let totalBytes: number | null = null;
+  let activeBytes: number | null = null;
   for (const channel of channelText(sensor)) {
+    if (skipMemoryChannel(channel.name)) continue;
     const percent = parsePercent(channel.lastvalue);
     const bytes = parseBytes(channel.lastvalue);
-    if (percent !== null && looksUsed(channel.name) && usedPercent === null) usedPercent = percent;
+    const active = looksActive(channel.name);
+    if (percent !== null && active && activePercent === null) activePercent = percent;
+    else if (percent !== null && looksUsed(channel.name) && usedPercent === null) usedPercent = percent;
     else if (percent !== null && looksAvailable(channel.name) && freePercent === null) freePercent = percent;
-    else if (percent !== null && usedPercent === null && freePercent === null && !looksTotal(channel.name)) {
+    else if (percent !== null && usedPercent === null && freePercent === null && activePercent === null && !looksTotal(channel.name)) {
       if (/wmimemory|snmpmemory/.test(compact(sensor.type))) freePercent = percent;
       else usedPercent = percent;
     }
     if (bytes !== null && looksTotal(channel.name)) totalBytes = bytes;
     else if (bytes !== null && looksAvailable(channel.name)) freeBytes = bytes;
-    else if (bytes !== null && looksUsed(channel.name)) usedBytes = bytes;
+    else if (bytes !== null && active && activeBytes === null) activeBytes = bytes;
+    else if (bytes !== null && looksUsed(channel.name) && usedBytes === null) usedBytes = bytes;
   }
-  if (usedPercent === null && freePercent !== null) usedPercent = finite(100 - freePercent);
-  if (usedBytes === null && totalBytes !== null && freeBytes !== null) usedBytes = finite(totalBytes - freeBytes);
+  if (activePercent !== null) usedPercent = activePercent;
+  else if (usedPercent === null && freePercent !== null) usedPercent = finite(100 - freePercent);
+  if (activeBytes !== null) usedBytes = activeBytes;
+  else if (usedBytes === null && totalBytes !== null && freeBytes !== null) usedBytes = finite(totalBytes - freeBytes);
+  if (usedPercent === null && usedBytes !== null && totalBytes !== null && totalBytes > 0) {
+    usedPercent = finite((usedBytes / totalBytes) * 100);
+  }
   return { usedPercent, usedBytes, totalBytes, freeBytes, status, measuredAt: at, sensorName: sensor.name };
 }
 
