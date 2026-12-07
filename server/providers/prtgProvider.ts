@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import { memoryCandidateWins, physicalMemoryReading, type ProbeSensor } from "../prtg/resourceModel.js";
 
 export type PrtgAlarmStatus = "warning" | "down" | "unusual" | "downPartial" | "downAcknowledged";
 
@@ -158,6 +159,7 @@ function classifyMetric(type: string, name: string, tags: string): PrtgMetricKin
   const hay = `${type} ${name} ${tags}`.toLowerCase();
   if (/\bcpu\b|processor|processor load|cpu load|snmp cpu|wmi cpu|ptf cpu|processor time/.test(hay)) return "cpu";
   if (/\bmem(?:ory)?\b|\bram\b|physical memory|available memory|snmp memory|wmi memory|geheugen/.test(hay)) {
+    if (!memoryCandidateWins(null, { type, name, percent: null })) return null;
     return "memory";
   }
   if (
@@ -476,6 +478,7 @@ function buildServers(rows: ReturnType<typeof sensorRows>) {
       name: string;
       cpu: PrtgMetric | null;
       memory: PrtgMetric | null;
+      memoryPick: { type: string; name: string; percent: number | null } | null;
       storage: PrtgMetric[];
     }
   >();
@@ -486,14 +489,18 @@ function buildServers(rows: ReturnType<typeof sensorRows>) {
     const key = row.device.toLowerCase();
     let bucket = byDevice.get(key);
     if (!bucket) {
-      bucket = { name: row.device, cpu: null, memory: null, storage: [] };
+      bucket = { name: row.device, cpu: null, memory: null, memoryPick: null, storage: [] };
       byDevice.set(key, bucket);
     }
     const metric = toMetric(row, kind);
     if (kind === "cpu") {
       if (!bucket.cpu || (metric.percent ?? -1) > (bucket.cpu.percent ?? -1)) bucket.cpu = metric;
     } else if (kind === "memory") {
-      if (!bucket.memory || (metric.percent ?? -1) > (bucket.memory.percent ?? -1)) bucket.memory = metric;
+      const candidate = { type: row.type, name: row.sensor, percent: metric.percent };
+      if (memoryCandidateWins(bucket.memoryPick, candidate)) {
+        bucket.memory = metric;
+        bucket.memoryPick = candidate;
+      }
     } else {
       bucket.storage.push(metric);
     }
@@ -517,6 +524,86 @@ export function filterIsSet(filter: PrtgFilter) {
   return Boolean(filter.groupId || filter.tag);
 }
 
+async function memoryChannels(credentials: PrtgCredentials, sensorId: string) {
+  const payload = await queryPrtgTable(credentials, {
+    content: "channels",
+    id: sensorId,
+    columns: "name,lastvalue",
+    count: "40",
+  });
+  const row = asRecord(payload);
+  const list = row?.channels;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item) => {
+    const channel = asRecord(item);
+    if (!channel) return [];
+    const name = text(channel.name);
+    if (!name) return [];
+    return [{ name, lastvalue: text(channel.lastvalue) }];
+  });
+}
+
+async function mapLimit<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
+  let index = 0;
+  async function next() {
+    while (index < items.length) {
+      const current = index;
+      index += 1;
+      await worker(items[current]!);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => next()));
+}
+
+function probeSensor(row: ReturnType<typeof sensorRows>[number], channels: ProbeSensor["channels"]): ProbeSensor {
+  return {
+    id: row.id,
+    device: row.device,
+    name: row.sensor,
+    type: row.type,
+    tags: row.tags,
+    statusCode: row.statusCode,
+    message: row.message,
+    lastvalue: row.lastvalue,
+    group: row.group,
+    lastcheck: row.lastcheck,
+    channels,
+  };
+}
+
+/** Vervangt het sensortotaal door het fysieke of actieve geheugen uit de kanalen. */
+async function fillPhysicalMemory(
+  credentials: PrtgCredentials,
+  servers: PrtgServer[],
+  rows: ReturnType<typeof sensorRows>,
+) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  await mapLimit(
+    servers.filter((server) => server.memory),
+    4,
+    async (server) => {
+      const memory = server.memory;
+      if (!memory) return;
+      const row = byId.get(memory.sensorId);
+      if (!row) return;
+      let channels: ProbeSensor["channels"];
+      try {
+        channels = await memoryChannels(credentials, row.id);
+      } catch {
+        return;
+      }
+      if (channels.length === 0) return;
+      const reading = physicalMemoryReading(probeSensor(row, channels));
+      if (reading.usedPercent !== null) {
+        const percent = Math.max(0, Math.min(100, Math.round(reading.usedPercent * 10) / 10));
+        server.memory = { ...memory, percent, high: percent >= HIGH_PERCENT };
+        return;
+      }
+      if (reading.virtualOnly) server.memory = { ...memory, percent: null, high: false };
+    },
+  );
+}
+
 export async function fetchPrtgSnapshot(credentials: PrtgCredentials, filter: PrtgFilter): Promise<PrtgSnapshot> {
   if (!filterIsSet(filter)) {
     return { alarms: [], servers: [] };
@@ -535,8 +622,10 @@ export async function fetchPrtgSnapshot(credentials: PrtgCredentials, filter: Pr
       };
       return rank(left.status) - rank(right.status) || left.device.localeCompare(right.device, "nl");
     });
+  const servers = buildServers(sensors);
+  await fillPhysicalMemory(credentials, servers, sensors);
   return {
     alarms,
-    servers: buildServers(sensors),
+    servers,
   };
 }
