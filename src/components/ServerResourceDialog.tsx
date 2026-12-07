@@ -17,7 +17,7 @@ function filled(value: string | null | undefined) {
   return text ? text : null;
 }
 
-function knownPercent(value: number | null | undefined) {
+function knownPercent(value: number | null | undefined): value is number {
   return value !== null && value !== undefined && Number.isFinite(value);
 }
 
