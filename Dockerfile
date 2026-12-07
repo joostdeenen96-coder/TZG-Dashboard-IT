@@ -44,8 +44,7 @@ ENV NODE_ENV=production \
     APP_VERSION=$APP_VERSION \
     BUILD_COMMIT=$BUILD_COMMIT \
     BUILD_DATE=$BUILD_DATE \
-    BACKUP_DIRECTORY=/backups \
-    LD_LIBRARY_PATH=/usr/local/lib/pgclient
+    BACKUP_DIRECTORY=/backups
 
 RUN useradd --system --create-home --uid 10001 appuser \
   && mkdir -p /app/data /backups \
@@ -54,8 +53,11 @@ RUN useradd --system --create-home --uid 10001 appuser \
   && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
 
-COPY --from=pgclient /opt/pgclient/bin/ /usr/local/bin/
-COPY --from=pgclient /opt/pgclient/lib/ /usr/local/lib/pgclient/
+COPY --from=pgclient /opt/pgclient/bin/ /usr/local/lib/pgclient/bin/
+COPY --from=pgclient /opt/pgclient/lib/ /usr/local/lib/pgclient/lib/
+RUN printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/usr/local/lib/pgclient/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' 'exec /usr/local/lib/pgclient/bin/pg_dump "$@"' > /usr/local/bin/pg_dump \
+  && printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/usr/local/lib/pgclient/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' 'exec /usr/local/lib/pgclient/bin/pg_restore "$@"' > /usr/local/bin/pg_restore \
+  && chmod 755 /usr/local/bin/pg_dump /usr/local/bin/pg_restore
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && chown -R appuser:appuser /app/node_modules
