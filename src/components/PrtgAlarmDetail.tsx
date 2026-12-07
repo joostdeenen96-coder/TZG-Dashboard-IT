@@ -19,11 +19,18 @@ function shortName(value: string) {
   return value.replace(/\.teunesen\.local$/i, "").replace(/\.local$/i, "");
 }
 
-function badgeTone(status: PrtgAlarmStatus, acknowledged: boolean) {
-  if (acknowledged || status === "downAcknowledged") return "bg-veil/10 text-mist";
-  if (status === "down" || status === "downPartial") return "bg-[#c45b4a]/20 text-[#f0b4aa]";
-  if (status === "warning") return "bg-gold/20 text-gold";
-  return "bg-water/20 text-water";
+function alarmKind(status: PrtgAlarmStatus, acknowledged: boolean) {
+  if (acknowledged || status === "downAcknowledged") return "quiet" as const;
+  if (status === "down" || status === "downPartial") return "down" as const;
+  if (status === "warning") return "warning" as const;
+  return "unusual" as const;
+}
+
+function badgeTone(kind: ReturnType<typeof alarmKind>) {
+  if (kind === "down") return "bg-[#ff2d22] text-white";
+  if (kind === "warning") return "bg-[#f0c325] text-[#1c1600]";
+  if (kind === "unusual") return "bg-water/20 text-water";
+  return "bg-veil/10 text-mist";
 }
 
 function formatSince(alarm: PrtgAlarm) {
@@ -49,6 +56,8 @@ export function PrtgAlarmDetail({ alarm, onClose }: PrtgAlarmDetailProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const kind = alarmKind(alarm.status, alarm.acknowledged);
+
   return (
     <div
       className="fixed inset-0 z-40 grid place-items-center bg-ink/60 p-8 backdrop-blur-md"
@@ -58,9 +67,13 @@ export function PrtgAlarmDetail({ alarm, onClose }: PrtgAlarmDetailProps) {
       onClick={onClose}
     >
       <section
-        className="tv-card relative w-[920px] max-w-full overflow-hidden px-8 py-7"
+        className={`tv-card relative w-[920px] max-w-full overflow-hidden px-8 py-7 ${kind === "down" ? "alarm-detail-down" : ""} ${kind === "warning" ? "alarm-detail-warning" : ""}`}
         onClick={(event) => event.stopPropagation()}
       >
+        <div
+          className={`absolute inset-x-0 top-0 h-2.5 ${kind === "down" ? "bg-[#ff2d22]" : kind === "warning" ? "bg-[#f0c325]" : "bg-transparent"}`}
+          aria-hidden
+        />
         <button
           type="button"
           className="absolute top-5 right-5 grid h-11 w-11 place-items-center rounded-full border border-veil/15 bg-veil/[0.06] text-mist transition-colors hover:bg-veil/12 hover:text-paper"
@@ -76,7 +89,7 @@ export function PrtgAlarmDetail({ alarm, onClose }: PrtgAlarmDetailProps) {
             {shortName(alarm.device)}
           </h2>
           <span
-            className={`rounded-full px-3 py-1 text-[13px] font-bold tracking-[0.04em] uppercase ${badgeTone(alarm.status, alarm.acknowledged)}`}
+            className={`rounded-full px-3.5 py-1.5 text-[15px] font-bold tracking-[0.04em] uppercase ${badgeTone(kind)}`}
           >
             {statusLabel[alarm.status]}
           </span>
