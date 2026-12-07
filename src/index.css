@@ -1092,7 +1092,7 @@ body {
   object-fit: contain;
 }
 
-/* Storingen moeten van veraf leesbaar zijn. Down pulseert; waarschuwing is fel maar stil. */
+/* Storingen blijven vol rood. Waarschuwingen zijn geel en doorschijnend. */
 @keyframes alarm-beacon {
   0%,
   100% {
@@ -1136,21 +1136,19 @@ body {
 :root .tv-card.alarm-beacon-warning,
 :root[data-glass="off"] .tv-card.alarm-beacon-warning,
 :root[data-theme="light"] .tv-card.alarm-beacon-warning {
-  border-color: #f0c325;
-  border-width: 3px;
+  border-color: rgba(246, 212, 77, 0.55);
+  border-width: 2px;
   background:
-    linear-gradient(180deg, rgba(246, 212, 77, 0.34), rgba(246, 212, 77, 0.12)),
+    linear-gradient(180deg, rgba(246, 212, 77, 0.12), rgba(246, 212, 77, 0.04)),
     var(--glass-fill);
-  box-shadow:
-    0 0 0 2px rgba(246, 212, 77, 0.35),
-    0 0 36px rgba(246, 196, 40, 0.42);
+  box-shadow: 0 0 22px rgba(246, 196, 40, 0.18);
 }
 
 :root[data-theme="light"] .tv-card.alarm-beacon-warning {
+  border-color: rgba(134, 103, 0, 0.45);
   background:
-    linear-gradient(180deg, rgba(246, 196, 40, 0.62), rgba(255, 236, 160, 0.4)),
-    #fff6d4;
-  border-color: #a37b00;
+    linear-gradient(180deg, rgba(246, 212, 77, 0.22), rgba(246, 212, 77, 0.08)),
+    var(--glass-fill);
 }
 
 :root .tv-card.alarm-beacon-warning::before,
@@ -1164,9 +1162,9 @@ body {
 }
 
 .alarm-banner-warning {
-  background: linear-gradient(90deg, #ffe56a 0%, #f0c325 100%);
-  color: #1c1600;
-  box-shadow: inset 0 -1px 0 rgba(80, 50, 0, 0.18);
+  background: rgba(255, 214, 60, 0.28);
+  color: #ffe97a;
+  box-shadow: inset 0 -1px 0 rgba(255, 214, 60, 0.45);
 }
 
 .alarm-row-down {
@@ -1177,10 +1175,23 @@ body {
 }
 
 .alarm-row-warning {
-  border: 2px solid #fff4b8;
-  background: linear-gradient(90deg, #ffe56a 0%, #f0c325 100%);
-  color: #1c1600;
-  box-shadow: inset 7px 0 0 #8a6800;
+  border: 1px solid rgba(255, 214, 60, 0.8);
+  background: linear-gradient(90deg, rgba(255, 214, 60, 0.36), rgba(255, 214, 60, 0.18));
+  color: #ffe97a;
+  box-shadow: inset 5px 0 0 rgba(255, 214, 60, 0.95);
+}
+
+/* Op het rode vlak blijft de waarschuwing geel: het rood mag er niet doorheen. */
+.alarm-row-warning-on-down {
+  background:
+    linear-gradient(90deg, rgba(255, 214, 60, 0.4), rgba(255, 214, 60, 0.2)),
+    rgba(16, 20, 24, 0.9);
+}
+
+.alarm-badge-warning {
+  border: 1px solid rgba(246, 212, 77, 0.7);
+  background: rgba(246, 212, 77, 0.18);
+  color: #ffe56a;
 }
 
 .alarm-row-unusual {
@@ -1208,9 +1219,28 @@ body {
 }
 
 .alarm-detail-warning {
-  border-color: #f0c325;
-  border-width: 3px;
-  box-shadow: 0 0 36px rgba(246, 196, 40, 0.4);
+  border-color: rgba(246, 212, 77, 0.7);
+  border-width: 2px;
+  box-shadow: 0 0 28px rgba(246, 196, 40, 0.22);
+}
+
+:root[data-theme="light"] .alarm-banner-warning,
+:root[data-theme="light"] .alarm-row-warning,
+:root[data-theme="light"] .alarm-badge-warning {
+  color: #5c4700;
+  border-color: rgba(134, 103, 0, 0.45);
+  background: rgba(246, 212, 77, 0.28);
+}
+
+:root[data-theme="light"] .alarm-row-warning {
+  background: linear-gradient(90deg, rgba(246, 212, 77, 0.42), rgba(246, 212, 77, 0.22));
+  box-shadow: inset 5px 0 0 rgba(134, 103, 0, 0.7);
+}
+
+:root[data-theme="light"] .alarm-row-warning-on-down {
+  background:
+    linear-gradient(90deg, rgba(255, 214, 60, 0.48), rgba(255, 214, 60, 0.26)),
+    rgba(255, 255, 255, 0.86);
 }
 
 @media (prefers-reduced-motion: reduce) {

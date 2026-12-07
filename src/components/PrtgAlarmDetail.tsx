@@ -28,7 +28,7 @@ function alarmKind(status: PrtgAlarmStatus, acknowledged: boolean) {
 
 function badgeTone(kind: ReturnType<typeof alarmKind>) {
   if (kind === "down") return "bg-[#ff2d22] text-white";
-  if (kind === "warning") return "bg-[#f0c325] text-[#1c1600]";
+  if (kind === "warning") return "alarm-badge-warning";
   if (kind === "unusual") return "bg-water/20 text-water";
   return "bg-veil/10 text-mist";
 }
@@ -71,7 +71,7 @@ export function PrtgAlarmDetail({ alarm, onClose }: PrtgAlarmDetailProps) {
         onClick={(event) => event.stopPropagation()}
       >
         <div
-          className={`absolute inset-x-0 top-0 h-2.5 ${kind === "down" ? "bg-[#ff2d22]" : kind === "warning" ? "bg-[#f0c325]" : "bg-transparent"}`}
+          className={`absolute inset-x-0 top-0 h-2.5 ${kind === "down" ? "bg-[#ff2d22]" : kind === "warning" ? "bg-[#f6d44d]/45" : "bg-transparent"}`}
           aria-hidden
         />
         <button

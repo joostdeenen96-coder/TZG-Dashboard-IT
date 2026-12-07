@@ -47,14 +47,14 @@ function countLabel(count: number, one: string, many: string) {
 
 function rowClass(kind: AlarmKind, onDownCard: boolean) {
   if (kind === "down") return "alarm-row-down";
-  if (kind === "warning") return "alarm-row-warning";
+  if (kind === "warning") return onDownCard ? "alarm-row-warning alarm-row-warning-on-down" : "alarm-row-warning";
   if (kind === "unusual") return "alarm-row-unusual";
   return onDownCard ? "alarm-row-quiet-on-down" : "alarm-row-quiet";
 }
 
 function badgeClass(kind: AlarmKind) {
   if (kind === "down") return "bg-white text-[#9d0c08]";
-  if (kind === "warning") return "bg-[#1c1600] text-[#ffe56a]";
+  if (kind === "warning") return "alarm-badge-warning";
   if (kind === "unusual") return "bg-water/25 text-water";
   return "bg-white/10 text-current";
 }
