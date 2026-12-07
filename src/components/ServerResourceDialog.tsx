@@ -12,17 +12,22 @@ type ServerResourceDialogProps = {
   returnFocus?: HTMLElement | null;
 };
 
-function dash(value: string | null | undefined) {
-  return value && value.trim() ? value : "–";
+function filled(value: string | null | undefined) {
+  const text = value?.trim();
+  return text ? text : null;
+}
+
+function knownPercent(value: number | null | undefined) {
+  return value !== null && value !== undefined && Number.isFinite(value);
 }
 
 function percentText(value: number | null) {
-  if (value === null || !Number.isFinite(value)) return "–";
+  if (!knownPercent(value)) return null;
   return `${Math.round(value * 10) / 10}%`;
 }
 
 function formatBytes(value: number | null) {
-  if (value === null || !Number.isFinite(value)) return "–";
+  if (value === null || !Number.isFinite(value)) return null;
   const units = ["B", "KB", "MB", "GB", "TB"];
   let amount = value;
   let index = 0;
@@ -70,20 +75,32 @@ function SummaryCard({ label, value }: { label: string; value: string }) {
   );
 }
 
+function diskHasReading(disk: ServerDisk) {
+  return knownPercent(disk.usedPercentage) || disk.freeBytes !== null || disk.totalBytes !== null || disk.usedBytes !== null;
+}
+
 function DiskRow({ disk }: { disk: ServerDisk }) {
   const width = disk.usedPercentage === null ? 0 : Math.max(0, Math.min(100, disk.usedPercentage));
+  const used = percentText(disk.usedPercentage);
+  const free = formatBytes(disk.freeBytes);
+  const total = formatBytes(disk.totalBytes);
+  const detail = [
+    used,
+    free ? `vrij ${free}` : null,
+    total ? `totaal ${total}` : null,
+  ].filter((part): part is string => Boolean(part));
   return (
     <li className="min-w-0">
       <div className="flex items-baseline justify-between gap-3">
         <p className="min-w-0 text-[16px] break-words">{disk.name}</p>
         <p className={`shrink-0 text-[14px] ${statusClass(disk.status)}`}>{statusLabel(disk.status)}</p>
       </div>
-      <p className="mt-1 text-[14px] text-mist tabular-nums">
-        {percentText(disk.usedPercentage)} · vrij {formatBytes(disk.freeBytes)} / totaal {formatBytes(disk.totalBytes)}
-      </p>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-veil/10">
-        <div className="h-full rounded-full bg-gold" style={{ width: `${width}%` }} />
-      </div>
+      {detail.length > 0 ? <p className="mt-1 text-[14px] text-mist tabular-nums">{detail.join(" · ")}</p> : null}
+      {knownPercent(disk.usedPercentage) ? (
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-veil/10">
+          <div className="h-full rounded-full bg-gold" style={{ width: `${width}%` }} />
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -121,7 +138,34 @@ export function ServerResourceDialog({ serverId, serverName, onClose, returnFocu
   const server = payload?.server ?? null;
   const stale = Boolean(server) && (failed || payload?.cacheStatus === "stale");
   const unavailable = !server && (failed || payload?.cacheStatus === "unavailable");
-  const primaryDisk = server?.disks[0] ?? null;
+  const disks = server?.disks.filter(diskHasReading) ?? [];
+  const primaryDisk = disks[0] ?? null;
+  const cpuPercent = percentText(server?.cpu?.usedPercent ?? null);
+  const memoryPercent = percentText(server?.memory?.usedPercent ?? null);
+  const memory = server?.memory ?? null;
+  const memoryUsed = formatBytes(memory?.usedBytes ?? null);
+  const memoryFree = formatBytes(memory?.freeBytes ?? null);
+  const memoryTotal = formatBytes(memory?.totalBytes ?? null);
+  const memoryVisible = Boolean(memoryPercent || memoryUsed || memoryFree || memoryTotal);
+  const diskPercent = percentText(primaryDisk?.usedPercentage ?? null);
+  const uptime = filled(server?.availability?.uptime);
+  const ping = filled(server?.availability?.ping);
+  const responseTime = filled(server?.availability?.responseTime);
+  const lastReboot = filled(server?.availability?.lastReboot);
+  const availabilityVisible = Boolean(uptime || ping || responseTime || lastReboot);
+  const summary = [
+    cpuPercent ? { label: "CPU", value: cpuPercent } : null,
+    memoryPercent ? { label: "Geheugen", value: memoryPercent } : null,
+    diskPercent ? { label: primaryDisk?.name || "Opslag", value: diskPercent } : null,
+    uptime ? { label: "Uptime", value: uptime } : null,
+  ].filter((item): item is { label: string; value: string } => item !== null);
+  const facts = [
+    filled(server?.groupName) ? { label: "Groep", value: filled(server?.groupName)! } : null,
+    filled(server?.ipAddress) ? { label: "IP-adres", value: filled(server?.ipAddress)! } : null,
+    filled(server?.operatingSystem) ? { label: "Besturingssysteem", value: filled(server?.operatingSystem)! } : null,
+    server?.lastUpdatedAt ? { label: "Laatste meting", value: clock(server.lastUpdatedAt) } : null,
+    server ? { label: "PRTG-status", value: statusLabel(server.status), className: statusClass(server.status) } : null,
+  ].filter((item): item is { label: string; value: string; className?: string } => item !== null);
 
   return (
     <DashboardDetailModal
@@ -146,109 +190,110 @@ export function ServerResourceDialog({ serverId, serverName, onClose, returnFocu
       {unavailable ? <p className="text-[18px] text-mist">{payload?.error || "Servergegevens tijdelijk niet beschikbaar"}</p> : null}
       {server ? (
         <div className="grid gap-6">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <SummaryCard label="CPU" value={percentText(server.cpu?.usedPercent ?? null)} />
-            <SummaryCard label="Geheugen" value={percentText(server.memory?.usedPercent ?? null)} />
-            <SummaryCard label={primaryDisk ? primaryDisk.name : "Opslag"} value={percentText(primaryDisk?.usedPercentage ?? null)} />
-            <SummaryCard label="Uptime" value={dash(server.availability?.uptime)} />
-          </div>
-          <dl className="dashboard-detail-fields">
-            <div className="dashboard-detail-field">
-              <dt>Groep</dt>
-              <dd>{dash(server.groupName)}</dd>
+          {summary.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {summary.map((item) => (
+                <SummaryCard key={item.label} label={item.label} value={item.value} />
+              ))}
             </div>
-            <div className="dashboard-detail-field">
-              <dt>IP-adres</dt>
-              <dd>{dash(server.ipAddress)}</dd>
-            </div>
-            <div className="dashboard-detail-field">
-              <dt>Besturingssysteem</dt>
-              <dd>{dash(server.operatingSystem)}</dd>
-            </div>
-            <div className="dashboard-detail-field">
-              <dt>Laatste meting</dt>
-              <dd>{clock(server.lastUpdatedAt)}</dd>
-            </div>
-            <div className="dashboard-detail-field">
-              <dt>PRTG-status</dt>
-              <dd className={statusClass(server.status)}>{statusLabel(server.status)}</dd>
-            </div>
-          </dl>
-          <Section title="CPU">
-            <p className="text-[18px] tabular-nums">
-              {percentText(server.cpu?.usedPercent ?? null)}{" "}
-              <span className={statusClass(server.cpu?.status)}>{server.cpu ? statusLabel(server.cpu.status) : "–"}</span>
-            </p>
-            <p className="text-[14px] text-mist">{server.cpu?.sensorName ?? "–"} · {clock(server.cpu?.measuredAt ?? null)}</p>
-          </Section>
-          <Section title="Geheugen">
-            <p className="text-[18px] tabular-nums">{percentText(server.memory?.usedPercent ?? null)} gebruikt</p>
-            <p className="text-[14px] text-mist">
-              gebruikt {formatBytes(server.memory?.usedBytes ?? null)} · vrij {formatBytes(server.memory?.freeBytes ?? null)} · totaal{" "}
-              {formatBytes(server.memory?.totalBytes ?? null)}
-            </p>
-            <p className={`text-[14px] ${statusClass(server.memory?.status)}`}>
-              {server.memory ? statusLabel(server.memory.status) : "–"} · {clock(server.memory?.measuredAt ?? null)}
-            </p>
-          </Section>
-          <Section title="Opslag">
-            {server.disks.length === 0 ? <p className="text-mist">–</p> : (
+          ) : null}
+          {facts.length > 0 ? (
+            <dl className="dashboard-detail-fields">
+              {facts.map((fact) => (
+                <div key={fact.label} className="dashboard-detail-field">
+                  <dt>{fact.label}</dt>
+                  <dd className={fact.className}>{fact.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {cpuPercent && server.cpu ? (
+            <Section title="CPU">
+              <p className="text-[18px] tabular-nums">
+                {cpuPercent} <span className={statusClass(server.cpu.status)}>{statusLabel(server.cpu.status)}</span>
+              </p>
+              <p className="text-[14px] text-mist">
+                {[server.cpu.sensorName, server.cpu.measuredAt ? clock(server.cpu.measuredAt) : null].filter(Boolean).join(" · ")}
+              </p>
+            </Section>
+          ) : null}
+          {memoryVisible && memory ? (
+            <Section title="Geheugen">
+              {memoryPercent ? <p className="text-[18px] tabular-nums">{memoryPercent} gebruikt</p> : null}
+              {memoryUsed || memoryFree || memoryTotal ? (
+                <p className="text-[14px] text-mist">
+                  {[
+                    memoryUsed ? `gebruikt ${memoryUsed}` : null,
+                    memoryFree ? `vrij ${memoryFree}` : null,
+                    memoryTotal ? `totaal ${memoryTotal}` : null,
+                  ].filter(Boolean).join(" · ")}
+                </p>
+              ) : null}
+              <p className={`text-[14px] ${statusClass(memory.status)}`}>
+                {[statusLabel(memory.status), memory.measuredAt ? clock(memory.measuredAt) : null].filter(Boolean).join(" · ")}
+              </p>
+            </Section>
+          ) : null}
+          {disks.length > 0 ? (
+            <Section title="Opslag">
               <ul className="grid gap-3">
-                {server.disks.map((disk) => (
+                {disks.map((disk) => (
                   <DiskRow key={disk.sourceSensorId} disk={disk} />
                 ))}
               </ul>
-            )}
-          </Section>
-          <Section title="Netwerk">
-            {server.network.length === 0 ? <p className="text-mist">–</p> : (
+            </Section>
+          ) : null}
+          {server.network.length > 0 ? (
+            <Section title="Netwerk">
               <ul className="grid gap-2">
-                {server.network.map((item) => (
-                  <li key={item.sourceSensorId} className="text-[16px]">
-                    <span className="text-paper">{item.name}</span>{" "}
-                    <span className="text-mist tabular-nums">
-                      in {item.inbound ?? "–"} {item.unit ?? ""} · uit {item.outbound ?? "–"} {item.unit ?? ""}
-                      {item.errors !== null ? ` · fouten ${item.errors}` : ""}
-                    </span>{" "}
-                    <span className={statusClass(item.status)}>{statusLabel(item.status)}</span>
-                  </li>
-                ))}
+                {server.network.map((item) => {
+                  const unit = item.unit ?? "";
+                  const traffic = [
+                    item.inbound !== null ? `in ${item.inbound} ${unit}`.trim() : null,
+                    item.outbound !== null ? `uit ${item.outbound} ${unit}`.trim() : null,
+                    item.errors !== null ? `fouten ${item.errors}` : null,
+                  ].filter(Boolean);
+                  return (
+                    <li key={item.sourceSensorId} className="text-[16px]">
+                      <span className="text-paper">{item.name}</span>{" "}
+                      <span className="text-mist tabular-nums">{traffic.join(" · ")}</span>{" "}
+                      <span className={statusClass(item.status)}>{statusLabel(item.status)}</span>
+                    </li>
+                  );
+                })}
               </ul>
-            )}
-          </Section>
-          <Section title="Beschikbaarheid">
-            <p className="text-[16px] text-mist">
-              Uptime {dash(server.availability?.uptime)} · ping {dash(server.availability?.ping)} · responstijd{" "}
-              {dash(server.availability?.responseTime)}
-              {server.availability?.lastReboot ? ` · laatste herstart ${server.availability.lastReboot}` : ""}
-            </p>
-          </Section>
-          <Section title="Waarschuwingen">
-            {server.alerts.length === 0 ? <p className="text-mist">–</p> : (
+            </Section>
+          ) : null}
+          {availabilityVisible ? (
+            <Section title="Beschikbaarheid">
+              <p className="text-[16px] text-mist">
+                {[
+                  uptime ? `Uptime ${uptime}` : null,
+                  ping ? `ping ${ping}` : null,
+                  responseTime ? `responstijd ${responseTime}` : null,
+                  lastReboot ? `laatste herstart ${lastReboot}` : null,
+                ].filter(Boolean).join(" · ")}
+              </p>
+            </Section>
+          ) : null}
+          {server.alerts.length > 0 ? (
+            <Section title="Waarschuwingen">
               <ul className="grid gap-2">
                 {server.alerts.map((alert) => (
                   <li key={alert.id}>
                     <p className={`text-[16px] ${statusClass(alert.status)}`}>
                       {alert.name} · {statusLabel(alert.status)}
                     </p>
-                    <p className="text-[14px] text-mist">{alert.message || alert.lastvalue || "–"} · {clock(alert.measuredAt)} · {alert.device}</p>
+                    <p className="text-[14px] text-mist">
+                      {[alert.message || alert.lastvalue, alert.measuredAt ? clock(alert.measuredAt) : null, alert.device]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
                   </li>
                 ))}
               </ul>
-            )}
-          </Section>
-          <Section title="Overige sensoren">
-            {server.otherSensors.length === 0 ? <p className="text-mist">–</p> : (
-              <ul className="grid gap-1">
-                {server.otherSensors.map((sensor) => (
-                  <li key={sensor.id} className="flex items-baseline justify-between gap-3 text-[15px]">
-                    <span className="truncate">{sensor.name}</span>
-                    <span className="shrink-0 text-mist tabular-nums">{sensor.lastvalue || "–"}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
+            </Section>
+          ) : null}
         </div>
       ) : null}
     </DashboardDetailModal>

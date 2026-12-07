@@ -94,10 +94,10 @@ test("SR37 SR38 SR39 SR41 de modal blijft in beeld en de pagina scrollt niet", (
   assert.match(modal, /dashboard-detail-close/);
 });
 
-test("SR40 een lange sensorlijst staat in Overige sensoren", () => {
+test("SR40 sensoren zonder passende veld worden niet getoond", () => {
   const dialog = read("src/components/ServerResourceDialog.tsx");
-  assert.match(dialog, /Overige sensoren/);
-  assert.match(dialog, /server\.otherSensors\.map/);
+  assert.equal(dialog.includes("Overige sensoren"), false);
+  assert.equal(dialog.includes("otherSensors"), false);
   assert.match(dialog, /Waarschuwingen/);
 });
 

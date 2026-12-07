@@ -32,6 +32,11 @@ test("SR13 CPU komt uit het PRTG-sensortype, niet uit een toevallige naam", () =
   assert.equal(sensorCategory("SNMP CPU Load", "Load"), "cpu");
   assert.equal(sensorCategory("Factory Sensor", "CPU Load"), null);
   assert.equal(sensorCategory("", "CPU Load"), "cpu");
+  assert.equal(sensorCategory("SNMP Custom", "CPU Load"), "cpu");
+  assert.equal(sensorCategory("Windows Memory", "Memory"), "memory");
+  assert.equal(sensorCategory("Windows Pagefile", "Pagefile"), null);
+  assert.equal(sensorCategory("ptf", "C:\\"), "disk");
+  assert.equal(sensorCategory("Sensor", "Netwerkkaart"), "network");
   const details = normalizeServerResources(
     "teu-srv-01",
     { name: "TEU-SRV-01", host: "10.1.2.3", group: "Gennep", statusCode: 3, message: "" },

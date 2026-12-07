@@ -164,35 +164,40 @@ function compact(value: string) {
   return value.toLowerCase().replace(/[\s_-]+/g, "");
 }
 
+const AGGREGATE_TYPES = new Set(["exesensor", "factorysensor", "sensorfactory"]);
+
 function categoryFromType(type: string) {
   const value = compact(type);
-  if (!value || value === "exesensor" || value === "factorysensor" || value === "sensorfactory") return null;
-  if (/snmpcpu|wmiprocessor|ptfcpu|cpuload|hostresourcecpu|processorload|processor/.test(value)) return "cpu" as const;
-  if (/snmpmemory|wmimemory|meminfo|hostresourcemem/.test(value)) return "memory" as const;
-  if (/snmpdisk|wmidisk|logicaldisk|diskfree/.test(value)) return "disk" as const;
-  if (/snmptraffic|wminetwork|traffic|bandwidth/.test(value)) return "network" as const;
+  if (!value || AGGREGATE_TYPES.has(value)) return null;
+  if (/snmpcpu|wmiprocessor|ptfcpu|cpuload|hostresourcecpu|processorload|processor|windowscpu/.test(value)) return "cpu" as const;
+  if (/pagefile|pagingfile|wisselbestand|virtualmemory/.test(value)) return null;
+  if (/snmpmemory|wmimemory|meminfo|hostresourcemem|windowsmemory|physicalmemory|^memory$/.test(value)) return "memory" as const;
+  if (/snmpdisk|wmidisk|logicaldisk|diskfree|windowsdisk/.test(value)) return "disk" as const;
+  if (/snmptraffic|wminetwork|traffic|bandwidth|networkcard|windowsnetwork|ethernet/.test(value)) return "network" as const;
   if (/uptime|lastboot|sysuptime/.test(value)) return "uptime" as const;
   if (/ping/.test(value)) return "ping" as const;
-  if (/operatingsystem|windowsversion|osversion/.test(value)) return "os" as const;
+  if (/operatingsystem|windowsversion|osversion|besturingssysteem/.test(value)) return "os" as const;
   return null;
 }
 
 function categoryFromName(name: string) {
   const value = name.toLowerCase();
+  if (isVirtualMemoryLabel(value)) return null;
   if (/\bcpu\b|processor|processorbelasting/.test(value)) return "cpu" as const;
-  if (/\bmemory\b|\bram\b|geheugen|physiek geheugen|physical memory/.test(value)) return "memory" as const;
-  if (/\bdisk\b|schijf|volume|opslag|drive/.test(value)) return "disk" as const;
-  if (/traffic|bandbreedte|netwerk/.test(value)) return "network" as const;
+  if (/\bmemory\b|\bram\b|geheugen|physiek geheugen|physical memory|fysiek geheugen/.test(value)) return "memory" as const;
+  if (/\bdisk\b|schijf|volume|opslag|\bdrive\b|\b[a-z]:\\/.test(value)) return "disk" as const;
+  if (/traffic|bandbreedte|netwerk|network|ethernet|\bnic\b/.test(value)) return "network" as const;
   if (/\bping\b/.test(value)) return "ping" as const;
   if (/uptime|beschikbaarheid/.test(value)) return "uptime" as const;
-  if (/operating system|windows version|besturingssysteem/.test(value)) return "os" as const;
+  if (/operating system|windows version|besturingssysteem|windows server/.test(value)) return "os" as const;
   return null;
 }
 
 export function sensorCategory(type: string, name: string) {
+  const compactType = compact(type);
+  if (AGGREGATE_TYPES.has(compactType)) return null;
   const fromType = categoryFromType(type);
   if (fromType) return fromType;
-  if (type.trim()) return null;
   return categoryFromName(name);
 }
 
