@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runGasOilCheck } from "./check.js";
-import { readGasOilMonthCache, writeGasOilMonthCache } from "./cache.js";
+import { readGasOilMonthCache, writeGasOilDayPrice, writeGasOilMonthCache } from "./cache.js";
 import { getGasOilSurcharges, isGasOilSourceOutage } from "./gasOilSurchargeService.js";
 import {
   claimMorningRun,
@@ -19,7 +19,7 @@ import {
 import { isNextGasOilMonthOpen } from "./monthLogic.js";
 import { BelgiumStatbelGasOilProvider, BELGIUM_PRODUCT } from "./providers/belgiumStatbelGasOilProvider.js";
 import type { GasOilFetchOutcome, GasOilPriceProvider } from "./providers/gasOilPriceProvider.js";
-import { NetherlandsInterrijnGasOilProvider } from "./providers/netherlandsInterrijnGasOilProvider.js";
+import { NetherlandsInterrijnGasOilProvider, cbrbPer100ToPer1000 } from "./providers/netherlandsInterrijnGasOilProvider.js";
 import { calculateBelgiumSurcharge, calculateNetherlandsSurcharge } from "./staffelEngine.js";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -210,6 +210,17 @@ test("DEC7 een homepage op exact 15 november legt december vast", async () => {
   });
 });
 
+function nlDay(publishedDate: string, pricePer100Liters: number) {
+  writeGasOilDayPrice({
+    country: "NL",
+    publishedDate,
+    pricePer100Liters,
+    source: "interrijn-cbrb-kbn",
+    retrievedAt: `${publishedDate}T11:00:00.000Z`,
+    publishedAtLabel: publishedDate,
+  });
+}
+
 test("DEC8 de dagprijs van 25 november is geen decemberpublicatie", async () => {
   await withTempDataDir(async () => {
     const payload = await getGasOilSurcharges({
@@ -223,6 +234,139 @@ test("DEC8 de dagprijs van 25 november is geen decemberpublicatie", async () => 
     assert.equal(payload.nl.next.surchargePerTon, null);
     assert.equal(payload.nl.next.referenceDate, null);
     assert.equal(readGasOilMonthCache("NL", "2026-12"), null);
+  });
+});
+
+test("DEC21 een vrijdag voor een zondagse peildatum vult december de dag erna", async () => {
+  await withTempDataDir(async () => {
+    nlDay("2026-11-13", 155.5);
+    const payload = await getGasOilSurcharges({
+      now: () => new Date("2026-11-16T08:00:00+01:00"),
+      nlProvider: nlProvider("16-11-26", "160.00"),
+      beProvider: provider("BE"),
+    });
+    assert.equal(payload.nextInquiry, "open");
+    assert.equal(payload.nl.next.applicableMonth, "2026-12");
+    assert.equal(payload.nl.next.status, "ok");
+    assert.equal(payload.nl.next.referenceDate, "2026-11-13");
+    assert.equal(payload.nl.next.priceExVatPer1000Liters, cbrbPer100ToPer1000(155.5));
+    assert.equal(payload.nl.next.surchargePerTon, calculateNetherlandsSurcharge(cbrbPer100ToPer1000(155.5)));
+    assert.notEqual(payload.nl.next.priceExVatPer1000Liters, 1600);
+    assert.equal(readGasOilMonthCache("NL", "2026-12")?.referenceDate, "2026-11-13");
+  });
+});
+
+test("DEC22 de ochtend van de 15e wacht nog op een publicatie van die dag", async () => {
+  await withTempDataDir(async () => {
+    nlDay("2026-11-13", 155.5);
+    const payload = await getGasOilSurcharges({
+      now: () => new Date("2026-11-15T10:00:00+01:00"),
+      nlProvider: nlProvider("13-11-26", "155.50"),
+      beProvider: provider("BE"),
+    });
+    assert.equal(payload.nextInquiry, "open");
+    assert.equal(payload.nl.next.applicableMonth, "2026-12");
+    assert.equal(payload.nl.next.surchargePerTon, null);
+    assert.equal(readGasOilMonthCache("NL", "2026-12"), null);
+  });
+});
+
+test("DEC23 op de 15e zelf wacht het systeem nog, de dag erna geldt de laatste eerdere publicatie", async () => {
+  await withTempDataDir(async () => {
+    const evening = await getGasOilSurcharges({
+      now: () => new Date("2026-11-15T18:00:00+01:00"),
+      nlProvider: nlProvider("13-11-26", "155.50"),
+      beProvider: provider("BE"),
+    });
+    assert.equal(evening.nextInquiry, "open");
+    assert.equal(evening.nl.next.applicableMonth, "2026-12");
+    assert.equal(evening.nl.next.surchargePerTon, null);
+    assert.equal(readGasOilMonthCache("NL", "2026-12"), null);
+
+    const nextDay = await getGasOilSurcharges({
+      now: () => new Date("2026-11-16T08:00:00+01:00"),
+      nlProvider: nlProvider("13-11-26", "155.50"),
+      beProvider: provider("BE"),
+    });
+    assert.equal(nextDay.nl.next.status, "ok");
+    assert.equal(nextDay.nl.next.referenceDate, "2026-11-13");
+    assert.equal(nextDay.nl.next.surchargePerTon, calculateNetherlandsSurcharge(cbrbPer100ToPer1000(155.5)));
+  });
+});
+
+test("DEC24 15 december noemt januari voor Nederland en België", async () => {
+  await withTempDataDir(async () => {
+    const morning = await getGasOilSurcharges({
+      now: () => new Date("2026-12-15T08:00:00+01:00"),
+      nlProvider: nlProvider("11-12-26", "131.18"),
+      beProvider: beProvider(),
+    });
+    assert.equal(morning.nextInquiry, "open");
+    assert.equal(morning.nl.current.applicableMonth, "2026-12");
+    assert.equal(morning.nl.next.applicableMonth, "2027-01");
+    assert.equal(morning.nl.next.surchargePerTon, null);
+    assert.equal(morning.be.current.applicableMonth, "2026-12");
+    assert.equal(morning.be.current.referenceDate, "2026-11-15");
+    assert.equal(morning.be.current.priceExVatPer1000Liters, 1140.8);
+    assert.equal(morning.be.next.applicableMonth, "2027-01");
+    assert.equal(morning.be.next.surchargePerTon, null);
+
+    const evening = await getGasOilSurcharges({
+      now: () => new Date("2026-12-15T18:30:00+01:00"),
+      nlProvider: nlProvider("11-12-26", "131.18"),
+      beProvider: beProvider(),
+    });
+    assert.equal(evening.nextInquiry, "open");
+    assert.equal(evening.nl.next.applicableMonth, "2027-01");
+    assert.equal(evening.nl.next.surchargePerTon, null);
+    assert.equal(evening.be.next.applicableMonth, "2027-01");
+    assert.equal(readGasOilMonthCache("NL", "2027-01"), null);
+
+    const nextDay = await getGasOilSurcharges({
+      now: () => new Date("2026-12-16T08:00:00+01:00"),
+      nlProvider: nlProvider("11-12-26", "131.18"),
+      beProvider: beProvider(),
+    });
+    assert.equal(nextDay.nl.next.applicableMonth, "2027-01");
+    assert.equal(nextDay.nl.next.referenceDate, "2026-12-11");
+    assert.equal(nextDay.nl.next.priceExVatPer1000Liters, cbrbPer100ToPer1000(131.18));
+    assert.equal(nextDay.nl.next.surchargePerTon, calculateNetherlandsSurcharge(cbrbPer100ToPer1000(131.18)));
+    assert.equal(nextDay.be.next.applicableMonth, "2027-01");
+  });
+});
+
+test("DEC25 een homepage op 15 december berekent de januaritoeslag", async () => {
+  await withTempDataDir(async () => {
+    const payload = await getGasOilSurcharges({
+      now: () => new Date("2026-12-15T12:30:00+01:00"),
+      nlProvider: nlProvider("15-12-26", "128.40"),
+      beProvider: beProvider(),
+    });
+    assert.equal(payload.nextInquiry, "open");
+    assert.equal(payload.nl.next.applicableMonth, "2027-01");
+    assert.equal(payload.nl.next.referenceDate, "2026-12-15");
+    assert.equal(payload.nl.next.priceExVatPer1000Liters, cbrbPer100ToPer1000(128.4));
+    assert.equal(payload.nl.next.surchargePerTon, calculateNetherlandsSurcharge(cbrbPer100ToPer1000(128.4)));
+    assert.equal(payload.be.next.applicableMonth, "2027-01");
+  });
+});
+
+test("DEC26 de decembernotering vult een gemiste novemberpeildatum niet", async () => {
+  await withTempDataDir(async () => {
+    const payload = await getGasOilSurcharges({
+      now: () => new Date("2026-12-14T08:00:00+01:00"),
+      nlProvider: nlProvider("11-12-26", "131.18"),
+      beProvider: beProvider(),
+    });
+    assert.equal(payload.nextInquiry, "closed");
+    assert.equal(payload.nl.current.applicableMonth, "2026-12");
+    assert.equal(payload.nl.current.surchargePerTon, null);
+    assert.equal(payload.nl.next.applicableMonth, "2027-01");
+    assert.equal(payload.nl.next.surchargePerTon, null);
+    assert.equal(payload.be.current.applicableMonth, "2026-12");
+    assert.equal(payload.be.current.surchargePerTon, calculateBelgiumSurcharge(1140.8));
+    assert.equal(readGasOilMonthCache("NL", "2026-12"), null);
+    assert.equal(readGasOilMonthCache("NL", "2027-01"), null);
   });
 });
 

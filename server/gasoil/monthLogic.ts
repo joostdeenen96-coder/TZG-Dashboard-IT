@@ -56,6 +56,14 @@ export function amsterdamCalendarDate(now = new Date()) {
   return formatIsoDate(year, month, day);
 }
 
+/** Kalenderdag optellen op een ISO-datum, zonder tijdzoneverschuiving. */
+export function addCalendarDaysIso(isoDate: string, delta: number) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) throw new Error(`Ongeldige datum: ${isoDate}`);
+  const cursor = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + delta));
+  return formatIsoDate(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, cursor.getUTCDate());
+}
+
 /**
  * Peiling for an applicable month: 15th of the previous calendar month.
  * November 2026 → 2026-10-15

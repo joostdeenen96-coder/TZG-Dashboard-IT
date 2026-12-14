@@ -23,8 +23,11 @@ import {
   observationFromHomepageForReferenceDate,
   parseEuropeanNumber,
   parseInterrijnArchiveHtml,
+  inForceCbrbPublication,
   parseInterrijnGasolieSection,
+  peildatumDaySettled,
 } from "./netherlandsInterrijnGasOilProvider.js";
+import { pgCalendarDate } from "../pgStore.js";
 
 const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures");
 const welcomeHtml = readFileSync(path.join(fixtureDir, "interrijn-domain-welcome.html"), "utf8");
@@ -195,6 +198,70 @@ test("observationFromCbrbExVat vult maand", () => {
 test("schemawijziging faalt dicht", () => {
   const html = liveSectionHtml.replace(/GASOLIEPRIJS \(€\/100L CBRB\)/g, "Brandstofprijs");
   assert.equal(parseInterrijnGasolieSection(html).ok, false);
+});
+
+test("actuele Interrijn-markup met gebroken delta-tag blijft leesbaar", () => {
+  const html = `
+    <table class="gas-levels">
+      <caption>GASOLIEPRIJS (€/100L CBRB)</caption>
+      <tr class="gass-price"><td><span>Prijs</span></td>
+        <td><div class="gas-arrow" data-level="131.18"></div><span class="wt-centered">€ 131.18 </span></td>
+      </tr>
+      <tr class="gas-difference"><td><span>Prijsstijging/daling</span></td>
+        <td><span class="wt-centered"><sapn class='numberNtr_n'>- -1.29</span></span></td>
+      </tr>
+    </table>
+    <span class="wt-info">€/100L CBRB | <time datetime="11-12-26 12:00">11-12-26 12:00 </time></span>`;
+  const parsed = parseInterrijnGasolieSection(html);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.parsed.pricePer100Liters, 131.18);
+  assert.equal(parsed.parsed.publishedAtIso, "2026-12-11");
+});
+
+test("eerdere notering telt pas nadat de peildag voorbij is en niet buiten vier dagen", () => {
+  const days = [{ publishedDate: "2026-11-13", pricePer100Liters: 155.5 }];
+  assert.equal(peildatumDaySettled("2026-11-15", new Date("2026-11-15T10:00:00+01:00")), false);
+  assert.equal(peildatumDaySettled("2026-11-15", new Date("2026-11-15T18:00:00+01:00")), false);
+  assert.equal(peildatumDaySettled("2026-11-15", new Date("2026-11-16T08:00:00+01:00")), true);
+  assert.equal(
+    inForceCbrbPublication({
+      referenceDate: "2026-11-15",
+      now: new Date("2026-11-15T10:00:00+01:00"),
+      days,
+    }),
+    null,
+  );
+  assert.equal(
+    inForceCbrbPublication({
+      referenceDate: "2026-11-15",
+      now: new Date("2026-11-16T08:00:00+01:00"),
+      days,
+    })?.publishedDate,
+    "2026-11-13",
+  );
+  assert.equal(
+    inForceCbrbPublication({
+      referenceDate: "2026-11-15",
+      now: new Date("2026-11-16T08:00:00+01:00"),
+      days: [{ publishedDate: "2026-11-10", pricePer100Liters: 150 }],
+    }),
+    null,
+  );
+  assert.equal(
+    inForceCbrbPublication({
+      referenceDate: "2026-11-15",
+      now: new Date("2026-11-26T09:00:00Z"),
+      days: [{ publishedDate: "2026-11-25", pricePer100Liters: 140.41 }],
+    }),
+    null,
+  );
+});
+
+test("pg DATE blijft de kalenderdag van de lokale datum", () => {
+  const localMidnight = new Date(2026, 10, 15);
+  assert.equal(pgCalendarDate(localMidnight), "2026-11-15");
+  assert.equal(pgCalendarDate("2026-12-15T00:00:00.000Z"), "2026-12-15");
 });
 
 test("acceptance fixtures zijn geen runtime hardcodes in provider-URL", () => {

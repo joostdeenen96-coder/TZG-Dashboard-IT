@@ -196,6 +196,10 @@ export function readGasOilDayPrice(
   return readDayCacheFile(country).days[publishedDate] ?? null;
 }
 
+export function listGasOilDayPrices(country: GasOilCountry): GasOilDayPriceEntry[] {
+  return Object.values(readDayCacheFile(country).days);
+}
+
 /**
  * Persist a daily Interrijn/CBRB observation (idempotent per publishedDate+source).
  * Failed fetches must not call this — existing history is never deleted here.
