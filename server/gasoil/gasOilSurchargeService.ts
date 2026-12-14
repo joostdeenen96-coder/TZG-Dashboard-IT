@@ -193,9 +193,10 @@ async function persistMonthObservation(
 async function fetchAndCacheNetherlandsMonth(
   provider: NetherlandsInterrijnGasOilProvider,
   applicableMonth: string,
+  now: Date,
 ): Promise<{ result: GasOilSurchargeResult | null; reason: string | null }> {
   const monthCached = await loadMonthEntry("NL", applicableMonth);
-  const outcome = await provider.getObservationForApplicableMonth(applicableMonth);
+  const outcome = await provider.getObservationForApplicableMonth(applicableMonth, now);
 
   if (outcome.ok) {
     const { observation, rawSourceValue } = outcome;
@@ -287,7 +288,7 @@ async function resolveNetherlands(
   }
 
   if (isNetherlandsProvider(provider)) {
-    const { result } = await fetchAndCacheNetherlandsMonth(provider, applicableMonth);
+    const { result } = await fetchAndCacheNetherlandsMonth(provider, applicableMonth, options.now);
     if (result) return result;
     return unknownMonth("NL", source, sourceLabel, applicableMonth);
   }
@@ -679,7 +680,7 @@ async function resolveFollowingMonth(
   country: GasOilCountry,
   applicableMonth: string,
   provider: GasOilPriceProvider | NetherlandsInterrijnGasOilProvider | BelgiumStatbelGasOilProvider,
-  options: { forceRefresh: boolean },
+  options: { forceRefresh: boolean; now: Date },
 ): Promise<GasOilSurchargeResult> {
   const source = country === "NL" ? ("interrijn-cbrb-kbn" as const) : ("bestat-statbel" as const);
   const sourceLabel = provider.sourceLabel || (country === "NL" ? INTERRIJN_SOURCE_LABEL : STATBEL_SOURCE_LABEL);
@@ -690,7 +691,7 @@ async function resolveFollowingMonth(
 
   let reason: string | null = null;
   if (country === "NL" && isNetherlandsProvider(provider)) {
-    const fetched = await fetchAndCacheNetherlandsMonth(provider, applicableMonth);
+    const fetched = await fetchAndCacheNetherlandsMonth(provider, applicableMonth, options.now);
     reason = fetched.reason;
     if (isEstablishedMonth(fetched.result, applicableMonth) && fetched.result) return fetched.result;
   }
@@ -730,7 +731,7 @@ export async function getGasOilSurcharges(deps: GasOilServiceDeps = {}): Promise
       const current = await resolveNetherlands(nlProvider, applicableMonth, { forceRefresh, now });
       const next =
         nextInquiry === "open"
-          ? await resolveFollowingMonth("NL", nextMonth, nlProvider, { forceRefresh })
+          ? await resolveFollowingMonth("NL", nextMonth, nlProvider, { forceRefresh, now })
           : unknownMonth("NL", "interrijn-cbrb-kbn", nlProvider.sourceLabel || "CBRB/KBN via Interrijn", nextMonth);
       return withMonths(current, next);
     })(),
@@ -738,7 +739,7 @@ export async function getGasOilSurcharges(deps: GasOilServiceDeps = {}): Promise
       const resolved = await resolveBelgium(beProvider, applicableMonth, { forceRefresh, now });
       const next =
         nextInquiry === "open"
-          ? await resolveFollowingMonth("BE", nextMonth, beProvider, { forceRefresh })
+          ? await resolveFollowingMonth("BE", nextMonth, beProvider, { forceRefresh, now })
           : unknownMonth("BE", "bestat-statbel", beProvider.sourceLabel || "be.STAT / FOD Economie", nextMonth);
       return { country: withMonths(resolved.result, next), diagnostics: resolved.diagnostics };
     })(),

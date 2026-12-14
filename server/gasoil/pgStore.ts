@@ -11,6 +11,18 @@ function pgEnabled() {
   return Boolean(databaseUrl());
 }
 
+/**
+ * node-pg maakt van een DATE een lokale middernacht.
+ * toISOString() schuift die dag dan terug als de proces-tijdzone niet UTC is.
+ */
+export function pgCalendarDate(value: string | Date): string {
+  if (typeof value === "string") return value.slice(0, 10);
+  const year = value.getFullYear();
+  const month = value.getMonth() + 1;
+  const day = value.getDate();
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 function applicableParts(applicableMonth: string) {
   const match = /^(\d{4})-(\d{2})$/.exec(applicableMonth);
   if (!match) return { year: null as number | null, month: null as number | null };
@@ -142,10 +154,7 @@ export async function readGasOilMonthObservationFromPg(
     );
     const row = result.rows[0];
     if (!row) return null;
-    const referenceDate =
-      typeof row.reference_date === "string"
-        ? row.reference_date.slice(0, 10)
-        : row.reference_date.toISOString().slice(0, 10);
+    const referenceDate = pgCalendarDate(row.reference_date);
     const retrievedAt =
       typeof row.retrieved_at === "string" ? row.retrieved_at : row.retrieved_at.toISOString();
     return {
@@ -200,10 +209,7 @@ export async function readGasOilDayPriceFromPg(
     );
     const row = result.rows[0];
     if (!row) return null;
-    const published =
-      typeof row.published_date === "string"
-        ? row.published_date.slice(0, 10)
-        : row.published_date.toISOString().slice(0, 10);
+    const published = pgCalendarDate(row.published_date);
     const retrievedAt =
       typeof row.retrieved_at === "string" ? row.retrieved_at : row.retrieved_at.toISOString();
     const observedAt =
@@ -230,5 +236,71 @@ export async function readGasOilDayPriceFromPg(
     };
   } catch {
     return null;
+  }
+}
+
+type PgDayRow = {
+  country: "NL" | "BE";
+  published_date: string | Date;
+  price_per_100_liters: string;
+  price_ex_vat_per_1000_liters: string | null;
+  source: string;
+  published_at_label: string | null;
+  retrieved_at: string | Date;
+  observed_at: string | Date | null;
+  source_url: string | null;
+  source_identifier: string | null;
+  validation_status: "valid" | "invalid" | null;
+};
+
+function mapPgDayRow(row: PgDayRow): GasOilDayPriceEntry {
+  const retrievedAt = typeof row.retrieved_at === "string" ? row.retrieved_at : row.retrieved_at.toISOString();
+  const observedAt =
+    row.observed_at == null
+      ? retrievedAt
+      : typeof row.observed_at === "string"
+        ? row.observed_at
+        : row.observed_at.toISOString();
+  return {
+    country: row.country,
+    publishedDate: pgCalendarDate(row.published_date),
+    pricePer100Liters: Number(row.price_per_100_liters),
+    priceExVatPer1000Liters:
+      row.price_ex_vat_per_1000_liters != null
+        ? Number(row.price_ex_vat_per_1000_liters)
+        : Math.round(Number(row.price_per_100_liters) * 10 * 100) / 100,
+    source: row.source as GasOilDayPriceEntry["source"],
+    publishedAtLabel: row.published_at_label,
+    retrievedAt,
+    observedAt,
+    sourceUrl: row.source_url ?? undefined,
+    sourceIdentifier: row.source_identifier ?? undefined,
+    validationStatus: row.validation_status ?? "valid",
+  };
+}
+
+/** Dagprijzen in [fromInclusive, toExclusive). Leeg als Postgres uit staat of de query faalt. */
+export async function readGasOilDayPricesBetween(
+  country: "NL" | "BE",
+  fromInclusive: string,
+  toExclusive: string,
+  source = "interrijn-cbrb-kbn",
+): Promise<GasOilDayPriceEntry[]> {
+  if (!pgEnabled()) return [];
+  try {
+    const result = await getPool().query<PgDayRow>(
+      `
+      SELECT country, published_date, price_per_100_liters, price_ex_vat_per_1000_liters,
+             source, published_at_label, retrieved_at, observed_at, source_url,
+             source_identifier, validation_status
+      FROM gasoil_day_prices
+      WHERE country = $1 AND source = $2
+        AND published_date >= $3::date AND published_date < $4::date
+      `,
+      [country, source, fromInclusive, toExclusive],
+    );
+    return result.rows.map(mapPgDayRow);
+  } catch {
+    return [];
   }
 }

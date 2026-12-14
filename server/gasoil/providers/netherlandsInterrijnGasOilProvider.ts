@@ -1,13 +1,16 @@
 import { fetchBytes } from "../../providers/http.js";
-import { readGasOilDayPrice, writeGasOilDayPrice } from "../cache.js";
+import { listGasOilDayPrices, readGasOilDayPrice, writeGasOilDayPrice } from "../cache.js";
+import type { GasOilDayPriceEntry } from "../cache.js";
 import type { GasOilPriceObservation } from "../model.js";
 import {
+  addCalendarDaysIso,
+  amsterdamCalendarDate,
   applicableMonthFromReferenceDate,
   currentApplicableMonthNetherlands,
   formatIsoDate,
   getReferenceDate,
 } from "../monthLogic.js";
-import { readGasOilDayPriceFromPg, upsertGasOilDayPrice } from "../pgStore.js";
+import { readGasOilDayPriceFromPg, readGasOilDayPricesBetween, upsertGasOilDayPrice } from "../pgStore.js";
 import type { GasOilFetchOutcome, GasOilPriceProvider } from "./gasOilPriceProvider.js";
 
 export const INTERRIJN_URL = "https://www.interrijn.com/nl/";
@@ -328,6 +331,44 @@ function assertExVat(vatStatus: InterrijnVatStatus): Extract<NetherlandsFetchOut
  * Homepage mag alleen de peildatum dekken wanneer de publicatiedatum exact de 15e is.
  * Nooit zomaar de actuele dagprijs voor een andere peildatum gebruiken.
  */
+
+/** Laatste notering die nog meetelt als de 15e zelf geen publicatiedag was. */
+export const PEILDATUM_LOOKBACK_DAYS = 4;
+
+/**
+ * Een eerdere notering mag de 15e pas vervangen als die kalenderdag voorbij is.
+ * Zo blijft een publicatie later op de 15e zelf de officiële prijs.
+ */
+export function peildatumDaySettled(referenceDate: string, now: Date) {
+  return amsterdamCalendarDate(now) > referenceDate;
+}
+
+export type InForceDay = {
+  publishedDate: string;
+  pricePer100Liters: number;
+  publishedAtLabel?: string | null;
+};
+
+/**
+ * Laatste CBRB-notering op of na (peildatum − 4 dagen) en vóór de peildatum.
+ * Alleen als die peildag al vaststaat. Een latere dagprijs telt niet mee.
+ */
+export function inForceCbrbPublication(options: {
+  referenceDate: string;
+  now: Date;
+  days: InForceDay[];
+}): InForceDay | null {
+  if (!peildatumDaySettled(options.referenceDate, options.now)) return null;
+  const start = addCalendarDaysIso(options.referenceDate, -PEILDATUM_LOOKBACK_DAYS);
+  const eligible = options.days.filter(
+    (day) =>
+      day.publishedDate >= start &&
+      day.publishedDate < options.referenceDate &&
+      isSaneCbrbPricePer100Liters(day.pricePer100Liters),
+  );
+  eligible.sort((left, right) => (left.publishedDate < right.publishedDate ? -1 : left.publishedDate > right.publishedDate ? 1 : 0));
+  return eligible.at(-1) ?? null;
+}
 export function observationFromHomepageForReferenceDate(options: {
   html: string;
   referenceDate: string;
@@ -465,6 +506,72 @@ async function observationFromDayHistory(options: {
   };
 }
 
+async function loadDayPricesAround(referenceDate: string): Promise<GasOilDayPriceEntry[]> {
+  const start = addCalendarDaysIso(referenceDate, -PEILDATUM_LOOKBACK_DAYS);
+  const byDate = new Map<string, GasOilDayPriceEntry>();
+  const fromPg = await readGasOilDayPricesBetween("NL", start, referenceDate);
+  for (const day of fromPg) {
+    if (day.validationStatus === "invalid") continue;
+    byDate.set(day.publishedDate, day);
+  }
+  for (const day of listGasOilDayPrices("NL")) {
+    if (day.validationStatus === "invalid") continue;
+    if (day.publishedDate < start || day.publishedDate >= referenceDate) continue;
+    byDate.set(day.publishedDate, day);
+  }
+  return [...byDate.values()];
+}
+
+/**
+ * Als de 15e geen publicatiedag was: gebruik de laatste eerdere notering in het venster.
+ * De opgeslagen peildatum is de echte publicatiedatum, niet de 15e.
+ */
+async function observationFromEarlierPublication(options: {
+  referenceDate: string;
+  applicableMonth: string;
+  retrievedAt: string;
+  now: Date;
+  homepage: InterrijnParseResult | null;
+}): Promise<NetherlandsFetchOutcome | null> {
+  const days = await loadDayPricesAround(options.referenceDate);
+  const homepage = options.homepage?.ok ? options.homepage.parsed : null;
+  const candidates: InForceDay[] = days.map((day) => ({
+    publishedDate: day.publishedDate,
+    pricePer100Liters: day.pricePer100Liters,
+    publishedAtLabel: day.publishedAtLabel,
+  }));
+  if (homepage?.publishedAtIso) {
+    candidates.push({
+      publishedDate: homepage.publishedAtIso,
+      pricePer100Liters: homepage.pricePer100Liters,
+      publishedAtLabel: homepage.publishedAtLabel,
+    });
+  }
+  const chosen = inForceCbrbPublication({
+    referenceDate: options.referenceDate,
+    now: options.now,
+    days: candidates,
+  });
+  if (!chosen) return null;
+  const observation = observationFromCbrbExVat({
+    pricePer100Liters: chosen.pricePer100Liters,
+    referenceDate: chosen.publishedDate,
+    retrievedAt: options.retrievedAt,
+    publishedAtLabel: chosen.publishedAtLabel,
+  });
+  if (observation.applicableMonth !== options.applicableMonth) return null;
+  observation.conversionNote = `${observation.conversionNote ?? ""}; laatste publicatie voor peildatum ${options.referenceDate}`.replace(
+    /^; /,
+    "",
+  );
+  return {
+    ok: true,
+    sourceKind: "homepage",
+    rawSourceValue: chosen.pricePer100Liters,
+    observation,
+  };
+}
+
 /** @deprecated prefer getObservationForApplicableMonth — kept for narrow parse tests */
 export function parseInterrijnHtml(
   html: string,
@@ -501,8 +608,8 @@ export class NetherlandsInterrijnGasOilProvider implements GasOilPriceProvider {
     this.vatStatusOverride = deps.vatStatus;
   }
 
-  async getObservationForApplicableMonth(applicableMonth: string): Promise<NetherlandsFetchOutcome> {
-    const now = this.nowFn?.() ?? new Date();
+  async getObservationForApplicableMonth(applicableMonth: string, at?: Date): Promise<NetherlandsFetchOutcome> {
+    const now = at ?? this.nowFn?.() ?? new Date();
     const referenceDate = getReferenceDate(applicableMonth);
     const retrievedAt = now.toISOString();
     const vatStatus = this.vatStatusOverride ?? interrijnCbrbVatStatus();
@@ -540,12 +647,24 @@ export class NetherlandsInterrijnGasOilProvider implements GasOilPriceProvider {
       const afterCapture = await observationFromDayHistory({ referenceDate, retrievedAt, vatStatus });
       if (afterCapture?.ok) return afterCapture;
 
-      return observationFromHomepageForReferenceDate({
+      const exactHome = observationFromHomepageForReferenceDate({
         html: homeHtml,
         referenceDate,
         retrievedAt,
         vatStatus,
       });
+      if (exactHome.ok) return exactHome;
+
+      const inForce = await observationFromEarlierPublication({
+        referenceDate,
+        applicableMonth,
+        retrievedAt,
+        now,
+        homepage: this.lastParse,
+      });
+      if (inForce?.ok) return inForce;
+
+      return exactHome;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Interrijn niet bereikbaar.";
       this.lastParse = { ok: false, reason: message };
@@ -555,7 +674,7 @@ export class NetherlandsInterrijnGasOilProvider implements GasOilPriceProvider {
 
   async getCurrentObservation(): Promise<GasOilFetchOutcome> {
     const now = this.nowFn?.() ?? new Date();
-    const outcome = await this.getObservationForApplicableMonth(currentApplicableMonthNetherlands(now));
+    const outcome = await this.getObservationForApplicableMonth(currentApplicableMonthNetherlands(now), now);
     if (outcome.ok) return { ok: true, observation: outcome.observation };
     return { ok: false, reason: outcome.reason };
   }

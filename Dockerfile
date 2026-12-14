@@ -20,6 +20,17 @@ ENV APP_VERSION=$APP_VERSION \
 
 RUN npm run build
 
+# pg_dump 16 uit de Postgres-image. De narrowcast-server kan apt.postgresql.org
+# niet verifiëren (self-signed certificaat in de keten).
+FROM postgres:16-bookworm AS pgclient
+RUN mkdir -p /opt/pgclient/bin /opt/pgclient/lib \
+  && cp /usr/lib/postgresql/16/bin/pg_dump /usr/lib/postgresql/16/bin/pg_restore /opt/pgclient/bin/ \
+  && ldd /usr/lib/postgresql/16/bin/pg_dump /usr/lib/postgresql/16/bin/pg_restore \
+    | awk '/=> \// { print $3 }' \
+    | grep -vE '/libc\.so|/libm\.so|/libpthread|/libdl\.so|/librt\.so|/ld-linux' \
+    | sort -u \
+    | while read -r lib; do cp "$lib" /opt/pgclient/lib/; done
+
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
@@ -39,12 +50,14 @@ RUN useradd --system --create-home --uid 10001 appuser \
   && mkdir -p /app/data /backups \
   && chown -R appuser:appuser /app /backups \
   && apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-  && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
-  && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
-  && apt-get update \
-  && apt-get install -y --no-install-recommends postgresql-client-16 \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
+
+COPY --from=pgclient /opt/pgclient/bin/ /usr/local/lib/pgclient/bin/
+COPY --from=pgclient /opt/pgclient/lib/ /usr/local/lib/pgclient/lib/
+RUN printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/usr/local/lib/pgclient/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' 'exec /usr/local/lib/pgclient/bin/pg_dump "$@"' > /usr/local/bin/pg_dump \
+  && printf '%s\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=/usr/local/lib/pgclient/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' 'exec /usr/local/lib/pgclient/bin/pg_restore "$@"' > /usr/local/bin/pg_restore \
+  && chmod 755 /usr/local/bin/pg_dump /usr/local/bin/pg_restore
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && chown -R appuser:appuser /app/node_modules

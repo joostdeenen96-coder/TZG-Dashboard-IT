@@ -1091,3 +1091,173 @@ body {
   border-radius: 16px;
   object-fit: contain;
 }
+
+/* Storingen blijven vol rood. Waarschuwingen zijn geel en doorschijnend. */
+@keyframes alarm-beacon {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(255, 49, 38, 0.4),
+      0 0 32px rgba(255, 28, 18, 0.5);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px rgba(255, 80, 60, 0.62),
+      0 0 72px rgba(255, 20, 12, 0.78);
+  }
+}
+
+@keyframes alarm-row-glow {
+  0%,
+  100% {
+    box-shadow: inset 7px 0 0 #fff, 0 0 0 1px rgba(255, 255, 255, 0.2);
+  }
+  50% {
+    box-shadow: inset 7px 0 0 #fff, 0 0 26px rgba(255, 255, 255, 0.45);
+  }
+}
+
+:root .tv-card.alarm-beacon-down,
+:root[data-glass="off"] .tv-card.alarm-beacon-down,
+:root[data-theme="light"] .tv-card.alarm-beacon-down {
+  border-color: #ff3b30;
+  border-width: 3px;
+  background:
+    linear-gradient(180deg, rgba(150, 16, 10, 0.88), rgba(62, 6, 4, 0.82)),
+    #6e0d08;
+  animation: alarm-beacon 1.35s ease-in-out infinite;
+}
+
+:root .tv-card.alarm-beacon-down::before,
+:root[data-glass="off"] .tv-card.alarm-beacon-down::before {
+  content: none;
+}
+
+:root .tv-card.alarm-beacon-warning,
+:root[data-glass="off"] .tv-card.alarm-beacon-warning,
+:root[data-theme="light"] .tv-card.alarm-beacon-warning {
+  border-color: rgba(246, 212, 77, 0.55);
+  border-width: 2px;
+  background:
+    linear-gradient(180deg, rgba(246, 212, 77, 0.12), rgba(246, 212, 77, 0.04)),
+    var(--glass-fill);
+  box-shadow: 0 0 22px rgba(246, 196, 40, 0.18);
+}
+
+:root[data-theme="light"] .tv-card.alarm-beacon-warning {
+  border-color: rgba(134, 103, 0, 0.45);
+  background:
+    linear-gradient(180deg, rgba(246, 212, 77, 0.22), rgba(246, 212, 77, 0.08)),
+    var(--glass-fill);
+}
+
+:root .tv-card.alarm-beacon-warning::before,
+:root[data-glass="off"] .tv-card.alarm-beacon-warning::before {
+  opacity: 0.2;
+}
+
+.alarm-banner-down {
+  background: linear-gradient(90deg, #ff2d22 0%, #b10e08 100%);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.alarm-banner-warning {
+  background: rgba(255, 214, 60, 0.28);
+  color: #ffe97a;
+  box-shadow: inset 0 -1px 0 rgba(255, 214, 60, 0.45);
+}
+
+.alarm-row-down {
+  border: 2px solid #ffd4cc;
+  background: linear-gradient(90deg, #ff2a1f 0%, #c4140c 100%);
+  color: #fff;
+  animation: alarm-row-glow 1.35s ease-in-out infinite;
+}
+
+.alarm-row-warning {
+  border: 1px solid rgba(255, 214, 60, 0.8);
+  background: linear-gradient(90deg, rgba(255, 214, 60, 0.36), rgba(255, 214, 60, 0.18));
+  color: #ffe97a;
+  box-shadow: inset 5px 0 0 rgba(255, 214, 60, 0.95);
+}
+
+/* Op het rode vlak blijft de waarschuwing geel: het rood mag er niet doorheen. */
+.alarm-row-warning-on-down {
+  background:
+    linear-gradient(90deg, rgba(255, 214, 60, 0.4), rgba(255, 214, 60, 0.2)),
+    rgba(16, 20, 24, 0.9);
+}
+
+.alarm-badge-warning {
+  border: 1px solid rgba(246, 212, 77, 0.7);
+  background: rgba(246, 212, 77, 0.18);
+  color: #ffe56a;
+}
+
+.alarm-row-unusual {
+  border: 2px solid rgba(127, 184, 212, 0.85);
+  background: rgba(127, 184, 212, 0.28);
+}
+
+.alarm-row-quiet {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.alarm-row-quiet-on-down {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.38);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.alarm-detail-down {
+  border-color: #ff3b30;
+  border-width: 3px;
+  box-shadow:
+    0 0 0 3px rgba(255, 49, 38, 0.35),
+    0 0 48px rgba(255, 28, 18, 0.45);
+}
+
+.alarm-detail-warning {
+  border-color: rgba(246, 212, 77, 0.7);
+  border-width: 2px;
+  box-shadow: 0 0 28px rgba(246, 196, 40, 0.22);
+}
+
+:root[data-theme="light"] .alarm-banner-warning,
+:root[data-theme="light"] .alarm-row-warning,
+:root[data-theme="light"] .alarm-badge-warning {
+  color: #5c4700;
+  border-color: rgba(134, 103, 0, 0.45);
+  background: rgba(246, 212, 77, 0.28);
+}
+
+:root[data-theme="light"] .alarm-row-warning {
+  background: linear-gradient(90deg, rgba(246, 212, 77, 0.42), rgba(246, 212, 77, 0.22));
+  box-shadow: inset 5px 0 0 rgba(134, 103, 0, 0.7);
+}
+
+:root[data-theme="light"] .alarm-row-warning-on-down {
+  background:
+    linear-gradient(90deg, rgba(255, 214, 60, 0.48), rgba(255, 214, 60, 0.26)),
+    rgba(255, 255, 255, 0.86);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-card.alarm-beacon-down,
+  .alarm-row-down {
+    animation: none;
+  }
+
+  :root .tv-card.alarm-beacon-down,
+  :root[data-glass="off"] .tv-card.alarm-beacon-down,
+  :root[data-theme="light"] .tv-card.alarm-beacon-down {
+    box-shadow:
+      0 0 0 4px rgba(255, 49, 38, 0.55),
+      0 0 40px rgba(255, 28, 18, 0.6);
+  }
+
+  .alarm-row-down {
+    box-shadow: inset 7px 0 0 #fff;
+  }
+}
